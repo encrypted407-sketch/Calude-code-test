@@ -1,0 +1,91 @@
+# spendwise configuration. Copy to config.yaml and edit.
+# All amounts are in EUR.
+currency: EUR
+
+# Spending categories. Receipts, bank rows and manual entries are put in one of these.
+# "other" is the fallback when nothing matches.
+categories:
+  - rent
+  - utilities
+  - groceries
+  - transport
+  - health
+  - insurance
+  - eating_out
+  - coffee
+  - entertainment
+  - shopping
+  - subscriptions
+  - travel
+  - other
+
+# Monthly budget per category (EUR). Categories without a budget are tracked but not scored.
+budgets:
+  rent: 1600
+  utilities: 180
+  groceries: 450
+  transport: 150
+  eating_out: 200
+  coffee: 60
+  entertainment: 120
+  shopping: 200
+  subscriptions: 50
+
+# Which categories are needs and which are wants (used by the score and the report).
+needs_wants:
+  needs: [rent, utilities, groceries, transport, health, insurance]
+  wants: [eating_out, coffee, entertainment, shopping, subscriptions, travel]
+
+# Savings goal. target_rate_pct = % of net pay you aim to keep each month (used by the score);
+# monthly_amount (optional) is shown in the report as met / not met.
+savings_goal:
+  target_rate_pct: 20
+  monthly_amount: 600
+
+# Keywords used to categorise bank-statement rows and manual entries
+# (case-insensitive substring match on the description / merchant).
+keywords:
+  groceries: [tesco, lidl, aldi, dunnes, supervalu, centra, spar, marks & spencer]
+  coffee: [coffee, cafe, café, starbucks, insomnia, costa, butlers, bewleys]
+  eating_out: [restaurant, deliveroo, just eat, mcdonalds, supermacs, eddie rockets, lunch, dinner]
+  transport: [leap, dublin bus, irish rail, luas, bus eireann, circle k, applegreen, freenow, uber, parking]
+  utilities: [electric ireland, bord gais, sse airtricity, energia, flogas, eir, vodafone, three, virgin media, uisce]
+  subscriptions: [netflix, spotify, disney, apple.com, google storage, amazon prime]
+  health: [pharmacy, boots, hickeys, gp, dentist, vhi, laya, irish life health]
+  entertainment: [cinema, odeon, ticketmaster, steam, playstation]
+  shopping: [amazon, penneys, primark, zara, argos, ikea, harvey norman]
+  rent: [rent, landlord, rtb]
+  travel: [ryanair, aer lingus, booking.com, airbnb]
+
+# Money-mindfulness score settings. Weights must add up to 10.
+score:
+  wants_target_pct: 30        # wants as % of net pay for full points (50/30/20 rule)
+  weights:
+    savings_rate: 3
+    needs_vs_wants: 2.5
+    budget_adherence: 2.5
+    trend: 2
+
+# Bank statement CSV import. Columns are auto-detected for most Irish banks
+# (AIB, BOI, PTSB, Revolut, N26); override here if detection fails.
+bank_csv:
+  match_window_days: 3        # a bank row matches a receipt/manual entry with the same amount within +/- N days
+  # date_format: "%d/%m/%Y"
+  # date_column: "Posted Transactions Date"
+  # description_column: "Description1"
+  # amount_column: "Amount"
+  # debit_column: "Debit Amount"
+  # credit_column: "Credit Amount"
+  # amount_sign: negative_is_spend   # or positive_is_spend
+  ignore_keywords: [savings transfer, to savings, revolut top-up, credit card payment]
+
+# Claude API settings (receipt reading and the score summary).
+claude:
+  model: claude-opus-5-5
+  effort: medium              # low | medium | high | xhigh | max
+
+# Paths, relative to this file's folder.
+paths:
+  db: spendwise.db
+  inbox: inbox
+  archive: archive
