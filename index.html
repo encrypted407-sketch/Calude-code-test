@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Red clock in Rainbow City</title>
+<meta name="claude:search" content="An interactive 3D world drawn in a canvas: a red clock tower stands in the central plaza of a rainbow-coloured city and shows the current time in Connecticut (US Eastern time). Visitors orbit, pan and zoom the camera, fly around with the keyboard, and drag the clock to move or rotate it. Buildings form a rainbow colour wheel, with a rainbow arch, balloons and moving cars, and the sky follows Connecticut's day and night.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#0b1033;color:#fff;font:15px/1.45 Fredoka,system-ui,sans-serif}
+canvas{display:block;width:100vw;height:100vh;touch-action:none;outline:none}
+#hud{position:fixed;top:14px;left:14px;padding:14px 18px 14px;border-radius:18px;background:rgba(20,12,30,.62);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:2px solid transparent;background-clip:padding-box;max-width:calc(100vw - 28px);user-select:none}
+#hud::before{content:"";position:absolute;inset:-2px;z-index:-1;border-radius:20px;background:linear-gradient(90deg,#ff3b3b,#ff8a1f,#ffd319,#3ccf4e,#2f8cff,#5b4bff,#b04bff)}
+#hud h1{margin:0;font-size:15px;font-weight:600;color:#ffd0d3}
+#time{font-size:44px;font-weight:700;line-height:1.05;color:#ff4150;letter-spacing:.5px;text-shadow:0 2px 0 #5a0008;font-variant-numeric:tabular-nums}
+#date{font-size:14px;color:#f2e9ff}
+#btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+button{font:600 14px Fredoka,system-ui,sans-serif;color:#fff;background:#d7141c;border:0;border-radius:12px;min-height:40px;padding:0 14px;cursor:pointer;box-shadow:0 3px 0 #6d0008}
+button:hover{background:#ee2330}
+button:active{transform:translateY(2px);box-shadow:0 1px 0 #6d0008}
+button:focus-visible{outline:3px solid #ffd319;outline-offset:2px}
+#help{position:fixed;right:14px;bottom:14px;padding:10px 14px;border-radius:14px;background:rgba(20,12,30,.62);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);font-size:13px;color:#f2e9ff;max-width:300px;user-select:none}
+#help b{color:#ffd319;font-weight:600}
+#load{position:fixed;inset:0;display:grid;place-items:center;font-size:20px;background:#0b1033}
+@media(max-width:600px){#time{font-size:34px}#help{left:14px;right:14px;max-width:none}#help .k{display:none}}
+</style>
+</head>
+<body>
+<div id="load">Building Rainbow City…</div>
+<canvas id="c" tabindex="0" aria-label="3D rainbow city with a red clock tower showing Connecticut time"></canvas>
+<div id="hud">
+  <h1>Connecticut time · Rainbow City</h1>
+  <div id="time">--:--:--</div>
+  <div id="date">&nbsp;</div>
+  <div id="btns">
+    <button id="rotL" type="button" aria-label="Rotate clock left">↺ Turn clock</button>
+    <button id="rotR" type="button" aria-label="Rotate clock right">Turn clock ↻</button>
+    <button id="reset" type="button">Reset</button>
+  </div>
+</div>
+<div id="help">
+  <b>Drag the clock</b> to move it around the plaza.<br>
+  <b>Drag</b> elsewhere to look around · <b>scroll / pinch</b> to zoom<br>
+  <span class="k"><b>Right-drag</b> or <b>Shift-drag</b> to pan · <b>WASD</b> to fly · <b>Q / E</b> turn the clock</span>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+{
+const load = document.getElementById('load');
+if (!window.THREE) { load.textContent = 'Could not load the 3D engine.'; throw new Error('three.js missing'); }
+
+const TZ = 'America/New_York'; // Connecticut
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const RB = [0xff3b3b, 0xff8a1f, 0xffd319, 0x3ccf4e, 0x2f8cff, 0x5b4bff, 0xb04bff];
+const rand = (() => { let s = 20261218; return () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296; })();
+
+/* ---------- renderer, scene, camera ---------- */
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputEncoding = THREE.sRGBEncoding;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x8fd3ff);
+scene.fog = new THREE.Fog(0x8fd3ff, 160, 520);
+const camera = new THREE.PerspectiveCamera(55, 1, 0.5, 2000);
+
+const hemi = new THREE.HemisphereLight(0xffffff, 0x6a4f7a, 0.75);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xffffff, 1);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -170, right: 170, top: 170, bottom: -170, near: 1, far: 700 });
+sun.shadow.bias = -0.0006;
+scene.add(sun, sun.target);
+
+/* ---------- helpers ---------- */
+function canvasTex(w, h, draw) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.encoding = THREE.sRGBEncoding;
+  t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return t;
+}
+const mesh = (geo, mat, shadow = true) => { const m = new THREE.Mesh(geo, mat); m.castShadow = shadow; m.receiveShadow = true; return m; };
+
+/* ---------- ground and plaza ---------- */
+const ground = mesh(new THREE.PlaneGeometry(1600, 1600), new THREE.MeshLambertMaterial({ color: 0x3b3848 }), false);
+ground.rotation.x = -Math.PI / 2;
+scene.add(ground);
+
+const PLAZA = 36;
+RB.forEach((col, i) => {
+  const r1 = PLAZA - i * 1.7, r0 = r1 - 1.7;
+  const ring = mesh(new THREE.RingGeometry(r0, r1, 128), new THREE.MeshLambertMaterial({ color: col }), false);
+  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.03;
+  scene.add(ring);
+});
+const tileTex = canvasTex(128, 128, (g, w, h) => {
+  g.fillStyle = '#f6efe4'; g.fillRect(0, 0, w, h);
+  g.strokeStyle = '#ddd2c2'; g.lineWidth = 3; g.strokeRect(0, 0, w, h);
+});
+tileTex.wrapS = tileTex.wrapT = THREE.RepeatWrapping; tileTex.repeat.set(12, 12);
+const disc = mesh(new THREE.CircleGeometry(PLAZA - 7 * 1.7, 128), new THREE.MeshLambertMaterial({ map: tileTex }), false);
+disc.rotation.x = -Math.PI / 2; disc.position.y = 0.03;
+scene.add(disc);
+
+/* ---------- rainbow city ---------- */
+const STEP = 24, HALF = 9;
+// window textures: one tile = 20x20 world units
+const winLayout = [];
+for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) winLayout.push(rand() < 0.55);
+const winMap = canvasTex(256, 256, (g) => {
+  g.fillStyle = '#ffffff'; g.fillRect(0, 0, 256, 256);
+  g.fillStyle = '#4a5a8a';
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) g.fillRect(x * 32 + 8, y * 32 + 7, 16, 19);
+});
+const winGlow = canvasTex(256, 256, (g) => {
+  g.fillStyle = '#000'; g.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) if (winLayout[y * 8 + x]) {
+    g.fillStyle = rand() < 0.7 ? '#ffd88a' : '#ffffff'; g.fillRect(x * 32 + 8, y * 32 + 7, 16, 19);
+  }
+});
+[winMap, winGlow].forEach(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; });
+
+const HUES = 28, wallMats = [], roofMats = [];
+for (let i = 0; i < HUES; i++) {
+  const col = new THREE.Color().setHSL(i / HUES, 0.85, 0.56);
+  wallMats.push(new THREE.MeshLambertMaterial({ color: col, map: winMap, emissive: 0xffffff, emissiveMap: winGlow, emissiveIntensity: 0 }));
+  roofMats.push(new THREE.MeshLambertMaterial({ color: new THREE.Color().setHSL(i / HUES, 0.7, 0.75) }));
+}
+const padMat = new THREE.MeshLambertMaterial({ color: 0xc9c2d6 });
+const stripeMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+
+function building(x, z, w, d, h, hueIdx) {
+  const geo = new THREE.BoxGeometry(w, h, d);
+  const uv = geo.attributes.uv;
+  for (let f = 0; f < 6; f++) {
+    if (f === 2 || f === 3) continue;
+    const su = (f < 2 ? d : w) / 20, sv = h / 20;
+    for (let v = f * 4; v < f * 4 + 4; v++) uv.setXY(v, uv.getX(v) * su, uv.getY(v) * sv);
+  }
+  const wall = wallMats[hueIdx], roof = roofMats[hueIdx];
+  const b = mesh(geo, [wall, wall, roof, roof, wall, wall]);
+  b.position.set(x, h / 2 + 0.4, z);
+  scene.add(b);
+  // little roof cap for a skyline with character
+  if (h > 34 && rand() < 0.6) {
+    const cap = mesh(new THREE.BoxGeometry(w * 0.5, 4, d * 0.5), roof);
+    cap.position.set(x, h + 2.4, z); scene.add(cap);
+    if (rand() < 0.5) {
+      const ant = mesh(new THREE.CylinderGeometry(0.25, 0.25, 8, 6), roof);
+      ant.position.set(x, h + 8.4, z); scene.add(ant);
+    }
+  }
+}
+
+for (let gx = -HALF; gx <= HALF; gx++) for (let gz = -HALF; gz <= HALF; gz++) {
+  const cx = gx * STEP, cz = gz * STEP, dist = Math.hypot(cx, cz);
+  if (dist < PLAZA + 14) continue;
+  const ang = (Math.atan2(cz, cx) / (Math.PI * 2) + 1) % 1;
+  const hueIdx = Math.floor(ang * HUES) % HUES;
+  const pad = mesh(new THREE.BoxGeometry(STEP - 6, 0.4, STEP - 6), padMat, false);
+  pad.position.set(cx, 0.2, cz); scene.add(pad);
+  const tall = 10 + rand() * 18 + dist * 0.2;
+  if (rand() < 0.35) { // split block into two smaller buildings
+    for (const s of [-1, 1]) building(cx + s * 4.6, cz, 7.5, 15, tall * (0.6 + rand() * 0.5), (hueIdx + (s > 0 ? 1 : 0)) % HUES);
+  } else {
+    const w = 11 + rand() * 6, d = 11 + rand() * 6;
+    building(cx, cz, w, d, tall, hueIdx);
+  }
+}
+// dashed road lines
+const dashGeo = new THREE.PlaneGeometry(0.5, 3);
+for (let k = -HALF; k < HALF; k++) {
+  const lane = k * STEP + STEP / 2;
+  for (let t = -HALF * STEP; t <= HALF * STEP; t += 8) {
+    for (const vertical of [true, false]) {
+      const x = vertical ? lane : t, z = vertical ? t : lane;
+      if (Math.hypot(x, z) < PLAZA + 2) continue;
+      const dash = mesh(dashGeo, stripeMat, false);
+      dash.rotation.x = -Math.PI / 2; if (!vertical) dash.rotation.z = Math.PI / 2;
+      dash.position.set(x, 0.02, z); scene.add(dash);
+    }
+  }
+}
+
+/* ---------- rainbow arch ---------- */
+const arch = new THREE.Group();
+RB.forEach((col, i) => {
+  const t = new THREE.Mesh(new THREE.TorusGeometry(92 - i * 3.2, 1.6, 12, 160, Math.PI),
+    new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.88, fog: false }));
+  arch.add(t);
+});
+arch.position.set(0, 0, -70);
+scene.add(arch);
+
+/* ---------- rainbow trees around the plaza ---------- */
+const trunkMat = new THREE.MeshLambertMaterial({ color: 0x7a4b2a });
+for (let i = 0; i < 14; i++) {
+  const a = i / 14 * Math.PI * 2, r = PLAZA + 6;
+  const tree = new THREE.Group();
+  const trunk = mesh(new THREE.CylinderGeometry(0.4, 0.5, 3, 8), trunkMat); trunk.position.y = 1.5;
+  const top = mesh(new THREE.ConeGeometry(2.4, 6, 10), new THREE.MeshLambertMaterial({ color: RB[i % 7] })); top.position.y = 5.8;
+  tree.add(trunk, top); tree.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+  scene.add(tree);
+}
+
+/* ---------- balloons ---------- */
+const balloons = [];
+const stringMat = new THREE.LineBasicMaterial({ color: 0xffffff });
+for (let i = 0; i < 36; i++) {
+  const g = new THREE.Group();
+  const ball = mesh(new THREE.SphereGeometry(1.6, 16, 12), new THREE.MeshLambertMaterial({ color: RB[i % 7] }));
+  ball.scale.y = 1.2;
+  const str = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, -1.9, 0), new THREE.Vector3(0, -7, 0)]), stringMat);
+  g.add(ball, str);
+  const a = rand() * Math.PI * 2, r = 20 + rand() * 140;
+  g.position.set(Math.cos(a) * r, 40 + rand() * 50, Math.sin(a) * r);
+  balloons.push({ g, base: g.position.y, phase: rand() * 6.28, speed: 0.4 + rand() * 0.6 });
+  scene.add(g);
+}
+
+/* ---------- clouds and stars ---------- */
+const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.95 });
+const clouds = [];
+for (let i = 0; i < 14; i++) {
+  const c = new THREE.Group();
+  for (let j = 0; j < 5; j++) {
+    const p = new THREE.Mesh(new THREE.SphereGeometry(6 + rand() * 6, 12, 10), cloudMat);
+    p.position.set(j * 7 - 14, rand() * 3, rand() * 6 - 3); p.scale.y = 0.6; c.add(p);
+  }
+  c.position.set(rand() * 700 - 350, 120 + rand() * 50, rand() * 700 - 350);
+  clouds.push(c); scene.add(c);
+}
+const starGeo = new THREE.BufferGeometry(), starPos = [];
+for (let i = 0; i < 1500; i++) {
+  const u = rand() * Math.PI * 2, v = rand() * 0.9 + 0.08, R = 900;
+  starPos.push(Math.cos(u) * Math.cos(v) * R, Math.sin(v) * R, Math.sin(u) * Math.cos(v) * R);
+}
+starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPos, 3));
+const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 2, sizeAttenuation: false, transparent: true, opacity: 0, fog: false }));
+scene.add(stars);
+
+/* ---------- cars ---------- */
+const cars = [];
+const carBody = new THREE.BoxGeometry(4, 1.6, 2.2), carTop = new THREE.BoxGeometry(2.2, 1.2, 1.9);
+const glassMat = new THREE.MeshLambertMaterial({ color: 0x223355 });
+const lanes = [];
+for (let k = -HALF; k < HALF; k++) { const l = k * STEP + STEP / 2; if (Math.abs(l) > PLAZA + 10) lanes.push(l); }
+for (let i = 0; i < 46; i++) {
+  const g = new THREE.Group();
+  const body = mesh(carBody, new THREE.MeshLambertMaterial({ color: RB[i % 7] })); body.position.y = 1.1;
+  const top = mesh(carTop, glassMat); top.position.set(-0.3, 2.4, 0);
+  g.add(body, top);
+  const dir = rand() < 0.5 ? 1 : -1, vertical = rand() < 0.5;
+  const lane = lanes[Math.floor(rand() * lanes.length)] + dir * 2.2;
+  cars.push({ g, vertical, lane, dir, pos: rand() * 440 - 220, speed: 10 + rand() * 12 });
+  scene.add(g);
+}
+
+/* ---------- the red clock tower ---------- */
+const clock = new THREE.Group();
+const red = new THREE.MeshStandardMaterial({ color: 0xd7141c, roughness: 0.45, metalness: 0.1 });
+const darkRed = new THREE.MeshStandardMaterial({ color: 0x8e0a12, roughness: 0.5, metalness: 0.1 });
+const brightRed = new THREE.MeshStandardMaterial({ color: 0xff2a36, roughness: 0.3, metalness: 0.25, emissive: 0x400000 });
+const gold = new THREE.MeshStandardMaterial({ color: 0xffc93c, roughness: 0.3, metalness: 0.8 });
+const add = (geo, mat, x, y, z) => { const m = mesh(geo, mat); m.position.set(x, y, z); clock.add(m); return m; };
+
+add(new THREE.BoxGeometry(14, 1.2, 14), darkRed, 0, 0.6, 0);
+add(new THREE.BoxGeometry(11, 3, 11), red, 0, 2.7, 0);
+add(new THREE.BoxGeometry(8, 25, 8), red, 0, 16.7, 0);
+for (const y of [4.6, 16, 28.6]) add(new THREE.BoxGeometry(9, 0.9, 9), darkRed, 0, y, 0);
+// arched door on the front
+add(new THREE.BoxGeometry(3, 5, 0.3), darkRed, 0, 6.7, 4.05);
+add(new THREE.CylinderGeometry(1.5, 1.5, 0.3, 20, 1, false, 0, Math.PI), darkRed, 0, 9.2, 4.05).rotation.set(Math.PI / 2, 0, Math.PI / 2);
+// clock housing, roof, spire
+add(new THREE.BoxGeometry(11, 11, 11), red, 0, 34.6, 0);
+add(new THREE.BoxGeometry(12, 1, 12), darkRed, 0, 29.6, 0);
+add(new THREE.BoxGeometry(12, 1, 12), darkRed, 0, 40.6, 0);
+add(new THREE.ConeGeometry(8.6, 11, 4), red, 0, 46.6, 0).rotation.y = Math.PI / 4;
+add(new THREE.CylinderGeometry(0.3, 0.3, 6, 8), gold, 0, 54.5, 0);
+add(new THREE.SphereGeometry(1, 16, 12), gold, 0, 52.6, 0);
+add(new THREE.OctahedronGeometry(1.3), brightRed, 0, 58.6, 0);
+
+// clock face drawn on a 2D canvas, used as a texture
+const faceTex = canvasTex(1024, 1024, () => {});
+function drawFace() {
+  const c = faceTex.image, g = c.getContext('2d'), S = 1024, C = S / 2;
+  g.clearRect(0, 0, S, S);
+  g.fillStyle = '#fff6ea'; g.beginPath(); g.arc(C, C, C - 4, 0, Math.PI * 2); g.fill();
+  g.lineWidth = 26; g.strokeStyle = '#d7141c'; g.beginPath(); g.arc(C, C, C - 30, 0, Math.PI * 2); g.stroke();
+  for (let i = 0; i < 60; i++) {
+    const a = i / 60 * Math.PI * 2, big = i % 5 === 0;
+    const r0 = C - (big ? 110 : 80), r1 = C - 54;
+    g.strokeStyle = big ? '#b30d16' : '#7a4a4d'; g.lineWidth = big ? 16 : 5; g.lineCap = 'round';
+    g.beginPath(); g.moveTo(C + Math.sin(a) * r0, C - Math.cos(a) * r0); g.lineTo(C + Math.sin(a) * r1, C - Math.cos(a) * r1); g.stroke();
+  }
+  g.fillStyle = '#c8101a'; g.font = '700 110px Fredoka, system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (let i = 1; i <= 12; i++) { const a = i / 12 * Math.PI * 2, r = C - 185; g.fillText(String(i), C + Math.sin(a) * r, C - Math.cos(a) * r + 6); }
+  g.fillStyle = '#9a3a40'; g.font = '600 40px Fredoka, system-ui, sans-serif';
+  g.fillText('CONNECTICUT', C, C + 190);
+  faceTex.needsUpdate = true;
+}
+drawFace();
+document.fonts?.load('700 110px Fredoka').then(drawFace, () => {});
+
+const faceMat = new THREE.MeshStandardMaterial({ map: faceTex, roughness: 0.6, emissive: 0xffffff, emissiveMap: faceTex, emissiveIntensity: 0 });
+const handMat = new THREE.MeshStandardMaterial({ color: 0x1d1416, roughness: 0.4, metalness: 0.3 });
+const secMat = new THREE.MeshStandardMaterial({ color: 0xff1f2d, roughness: 0.3, emissive: 0x550000 });
+const handGeo = (w, len, tail, depth) => { const g = new THREE.BoxGeometry(w, len + tail, depth); g.translate(0, (len - tail) / 2, 0); return g; };
+const hourGeo = handGeo(0.55, 2.5, 0.5, 0.18), minGeo = handGeo(0.38, 3.6, 0.6, 0.18), secGeo = handGeo(0.13, 3.9, 0.9, 0.12);
+const hands = [];
+for (let s = 0; s < 4; s++) {
+  const side = new THREE.Group(); side.rotation.y = s * Math.PI / 2; side.position.y = 34.6;
+  const face = mesh(new THREE.CircleGeometry(4.5, 64), faceMat, false); face.position.z = 5.55;
+  const bezel = mesh(new THREE.TorusGeometry(4.6, 0.38, 12, 64), brightRed); bezel.position.z = 5.55;
+  const h = mesh(hourGeo, handMat), m = mesh(minGeo, handMat), sec = mesh(secGeo, secMat);
+  h.position.z = 5.7; m.position.z = 5.85; sec.position.z = 6.0;
+  const cap = mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.3, 16), gold); cap.rotation.x = Math.PI / 2; cap.position.z = 6.1;
+  side.add(face, bezel, h, m, sec, cap); clock.add(side);
+  hands.push({ h, m, s: sec });
+}
+scene.add(clock);
+const clockParts = []; clock.traverse(o => { if (o.isMesh) clockParts.push(o); });
+
+/* ---------- Connecticut time ---------- */
+const partsFmt = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric', timeZoneName: 'short' });
+const timeFmt = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit', second: '2-digit' });
+const dateFmt = new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+function ctNow() {
+  const now = new Date(), p = {};
+  for (const x of partsFmt.formatToParts(now)) p[x.type] = x.value;
+  return { now, y: +p.year, mo: +p.month, d: +p.day, h: +p.hour % 24, m: +p.minute, s: +p.second + now.getMilliseconds() / 1000, zone: p.timeZoneName };
+}
+
+/* ---------- day and night, from Connecticut's clock ---------- */
+const skyDay = new THREE.Color(0x8fd3ff), skyNight = new THREE.Color(0x0b1033), skyDusk = new THREE.Color(0xff8a6b);
+const tmpCol = new THREE.Color();
+function daylight(ct) {
+  const doy = (Date.UTC(ct.y, ct.mo - 1, ct.d) - Date.UTC(ct.y, 0, 0)) / 864e5;
+  const L = 12.15 + 3.05 * Math.cos(2 * Math.PI * (doy - 172) / 365); // Hartford day length, hours
+  const noon = ct.zone === 'EDT' ? 12.9 : 11.9;
+  const rise = noon - L / 2, set = noon + L / 2, t = ct.h + ct.m / 60 + ct.s / 3600;
+  let e;
+  if (t >= rise && t <= set) e = Math.sin(Math.PI * (t - rise) / L);
+  else e = -Math.sin(Math.PI * (((t - set) % 24 + 24) % 24) / (24 - L));
+  return { e, f: (t - rise) / L };
+}
+function applySky(ct) {
+  const { e, f } = daylight(ct);
+  const day = THREE.MathUtils.clamp(e * 3 + 0.35, 0, 1);
+  tmpCol.copy(skyNight).lerp(skyDay, day);
+  const dusk = THREE.MathUtils.clamp(1 - Math.abs(day - 0.45) / 0.35, 0, 1) * 0.55;
+  tmpCol.lerp(skyDusk, dusk);
+  scene.background.copy(tmpCol); scene.fog.color.copy(tmpCol);
+  const az = Math.PI * THREE.MathUtils.clamp(f, -0.2, 1.2);
+  const el = Math.max(e, 0.15);
+  sun.position.set(Math.cos(az) * 220, el * 260 + 30, -Math.sin(az) * 90 + 120);
+  sun.intensity = 0.15 + 0.6 * day;
+  sun.color.setHSL(0.1, day < 0.6 ? 0.6 : 0.2, day > 0.05 ? 0.9 : 0.8);
+  if (day < 0.05) sun.color.set(0x8899ff);
+  hemi.intensity = 0.35 + 0.2 * day;
+  const night = 1 - day;
+  for (const m of wallMats) m.emissiveIntensity = night * 1.1;
+  faceMat.emissiveIntensity = night * 0.75;
+  stars.material.opacity = THREE.MathUtils.clamp(night * 1.4 - 0.4, 0, 1);
+  cloudMat.color.setScalar(0.35 + 0.65 * day);
+}
+
+/* ---------- camera controls ---------- */
+const DEF = { theta: 0.55, phi: 1.12, radius: 95, tx: 0, ty: 30, tz: 0, cx: 0, cz: 0, rot: 0 };
+let view = { ...DEF };
+const target = new THREE.Vector3();
+function placeCamera() {
+  view.phi = THREE.MathUtils.clamp(view.phi, 0.15, 1.5);
+  view.radius = THREE.MathUtils.clamp(view.radius, 22, 420);
+  const lim = HALF * STEP + 40;
+  view.tx = THREE.MathUtils.clamp(view.tx, -lim, lim); view.tz = THREE.MathUtils.clamp(view.tz, -lim, lim);
+  view.ty = THREE.MathUtils.clamp(view.ty, 2, 120);
+  target.set(view.tx, view.ty, view.tz);
+  const sp = Math.sin(view.phi);
+  camera.position.set(target.x + view.radius * sp * Math.sin(view.theta), Math.max(1.5, target.y + view.radius * Math.cos(view.phi)), target.z + view.radius * sp * Math.cos(view.theta));
+  camera.lookAt(target);
+  clock.position.set(view.cx, 0, view.cz);
+  clock.rotation.y = view.rot;
+}
+function pan(dx, dy) {
+  const k = view.radius * 0.0016;
+  const rx = Math.cos(view.theta), rz = -Math.sin(view.theta); // camera right on the ground
+  const fx = -Math.sin(view.theta), fz = -Math.cos(view.theta); // camera forward on the ground
+  view.tx += -dx * k * rx + dy * k * fx;
+  view.tz += -dx * k * rz + dy * k * fz;
+}
+
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit = new THREE.Vector3();
+function setRay(e) {
+  const r = canvas.getBoundingClientRect();
+  ndc.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+}
+const overClock = e => { setRay(e); return ray.intersectObjects(clockParts, false).length > 0; };
+function groundPoint(e) { setRay(e); return ray.ray.intersectPlane(groundPlane, hit); }
+
+const ptrs = new Map();
+let mode = null, grabOff = { x: 0, z: 0 }, pinch = null;
+const pinchInfo = () => { const [a, b] = [...ptrs.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('pointerdown', e => {
+  canvas.focus({ preventScroll: true });
+  canvas.setPointerCapture(e.pointerId);
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (ptrs.size === 1) {
+    if (e.button === 0 && !e.shiftKey && overClock(e) && groundPoint(e)) {
+      mode = 'clock'; grabOff = { x: view.cx - hit.x, z: view.cz - hit.z }; canvas.style.cursor = 'grabbing';
+    } else mode = (e.button === 2 || e.shiftKey) ? 'pan' : 'orbit';
+  } else if (ptrs.size === 2) { mode = 'pinch'; pinch = pinchInfo(); }
+});
+canvas.addEventListener('pointermove', e => {
+  const p = ptrs.get(e.pointerId);
+  if (!p) { canvas.style.cursor = overClock(e) ? 'grab' : 'default'; return; }
+  const dx = e.clientX - p.x, dy = e.clientY - p.y;
+  p.x = e.clientX; p.y = e.clientY;
+  if (mode === 'orbit') { view.theta -= dx * 0.006; view.phi -= dy * 0.006; }
+  else if (mode === 'pan') pan(dx, dy);
+  else if (mode === 'clock' && groundPoint(e)) {
+    let x = hit.x + grabOff.x, z = hit.z + grabOff.z;
+    const r = Math.hypot(x, z), max = PLAZA - 8;
+    if (r > max) { x *= max / r; z *= max / r; }
+    view.cx = x; view.cz = z;
+  } else if (mode === 'pinch' && ptrs.size === 2) {
+    const n = pinchInfo();
+    view.radius *= pinch.d / Math.max(n.d, 1);
+    pan(n.x - pinch.x, n.y - pinch.y);
+    pinch = n;
+  }
+});
+const up = e => {
+  ptrs.delete(e.pointerId);
+  if (ptrs.size === 0) { mode = null; canvas.style.cursor = 'default' }
+  else if (ptrs.size === 1 && mode === 'pinch') mode = 'orbit';
+};
+canvas.addEventListener('pointerup', up);
+canvas.addEventListener('pointercancel', up);
+canvas.addEventListener('wheel', e => { e.preventDefault(); view.radius *= Math.exp(e.deltaY * 0.0012) }, { passive: false });
+
+const keys = new Set();
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'BUTTON' && (e.key === ' ' || e.key === 'Enter')) return;
+  const k = e.key.toLowerCase();
+  if (['w', 'a', 's', 'd', 'q', 'e', 'r', 'f', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) { keys.add(k); e.preventDefault(); }
+});
+addEventListener('keyup', e => { keys.delete(e.key.toLowerCase()) });
+addEventListener('blur', () => keys.clear());
+
+const turn = a => { view.rot += a };
+document.getElementById('rotL').onclick = () => turn(Math.PI / 8);
+document.getElementById('rotR').onclick = () => turn(-Math.PI / 8);
+document.getElementById('reset').onclick = () => { view = { ...DEF } };
+
+/* ---------- keep the view across reloads ---------- */
+const hot = window.claude?.hot;
+hot?.snapshot?.(() => ({ view }));
+
+/* ---------- loop ---------- */
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+
+const timeEl = document.getElementById('time'), dateEl = document.getElementById('date');
+let lastSec = -1, lastSky = 0, last = performance.now();
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, 0.1); last = now;
+
+  // keyboard flying
+  const sp = view.radius * 0.9 * dt;
+  const fw = (keys.has('w') || keys.has('arrowup') ? 1 : 0) - (keys.has('s') || keys.has('arrowdown') ? 1 : 0);
+  const sd = (keys.has('d') || keys.has('arrowright') ? 1 : 0) - (keys.has('a') || keys.has('arrowleft') ? 1 : 0);
+  if (fw || sd) pan(-sd * sp / (view.radius * 0.0016), fw * sp / (view.radius * 0.0016));
+  if (keys.has('r')) view.ty += 30 * dt;
+  if (keys.has('f')) view.ty -= 30 * dt;
+  if (keys.has('q')) view.rot += 1.6 * dt;
+  if (keys.has('e')) view.rot -= 1.6 * dt;
+  placeCamera();
+
+  // the clock: Connecticut local time
+  const ct = ctNow();
+  const sec = ct.s, min = ct.m + sec / 60, hr = (ct.h % 12) + min / 60;
+  const aS = -(reduce ? Math.floor(sec) : sec) / 60 * Math.PI * 2, aM = -min / 60 * Math.PI * 2, aH = -hr / 12 * Math.PI * 2;
+  for (const h of hands) { h.s.rotation.z = aS; h.m.rotation.z = aM; h.h.rotation.z = aH; }
+  const whole = Math.floor(ct.now.getTime() / 1000);
+  if (whole !== lastSec) {
+    lastSec = whole;
+    timeEl.textContent = timeFmt.format(ct.now);
+    dateEl.textContent = `${dateFmt.format(ct.now)} · ${ct.zone}`;
+  }
+  if (now - lastSky > 1000 || !lastSky) { applySky(ct); lastSky = now; }
+
+  if (!reduce) {
+    const t = now / 1000;
+    for (const b of balloons) { b.g.position.y = b.base + Math.sin(t * b.speed + b.phase) * 3; b.g.rotation.y = t * 0.2 + b.phase; }
+    for (const c of clouds) { c.position.x += dt * 3; if (c.position.x > 400) c.position.x = -400; }
+  }
+  if (!reduce || !cars.placed) {
+    cars.placed = true;
+    const lim = HALF * STEP + 12;
+    for (const c of cars) {
+      if (!reduce) c.pos += c.dir * c.speed * dt;
+      if (c.pos > lim) c.pos = -lim; if (c.pos < -lim) c.pos = lim;
+      if (c.vertical) { c.g.position.set(c.lane, 0.4, c.pos); c.g.rotation.y = c.dir > 0 ? -Math.PI / 2 : Math.PI / 2; }
+      else { c.g.position.set(c.pos, 0.4, c.lane); c.g.rotation.y = c.dir > 0 ? 0 : Math.PI; }
+    }
+  }
+
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+
+function start(data) {
+  if (data && data.view) view = { ...DEF, ...data.view };
+  resize();
+  load.remove();
+  requestAnimationFrame(frame);
+}
+hot?.ready ? hot.ready(start) : start(hot?.data ?? {});
+}
+</script>
+</body>
+</html>
